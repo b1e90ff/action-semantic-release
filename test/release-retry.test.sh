@@ -374,7 +374,7 @@ test_sync_logs_in_with_the_token() {
   GITHUB_SERVER_URL="http://127.0.0.1:$(cat "${tdir}/port")"
   export GITHUB_SERVER_URL GITHUB_TOKEN="secret"
   git -C "${tdir}/local" remote set-url origin "${GITHUB_SERVER_URL}/remote"
-  # A partial, sparse clone reads missing files from the remote in every git command.
+  # In a partial, sparse clone most git commands read missing files from the remote.
   git -C "${tdir}/local" config remote.origin.promisor true
   git -C "${tdir}/local" config remote.origin.partialclonefilter blob:none
   git -C "${tdir}/local" sparse-checkout set --no-cone '/*' '!/.gitignore'
