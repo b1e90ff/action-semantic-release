@@ -297,14 +297,14 @@ test_retry_ignores_nested_config_paths() {
   echo "PASS: test_retry_ignores_nested_config_paths"
 }
 
-# Without a retry nothing is reset, so an uncommitted config must not fail the run.
-test_no_guard_when_retry_disabled() {
+# By default only the checked-out commit is released, so an uncommitted config is no obstacle.
+test_no_sync_by_default() {
   local tdir="${TEMP_ROOT}/test-no-guard"
   setup_repo "${tdir}"
 
   echo "{}" > "${tdir}/local/.releaserc.json"
   prepare_release_behind_remote "${tdir}"
-  export INPUT_RETRY_ON_REMOTE_AHEAD="false"
+  unset INPUT_RETRY_ON_REMOTE_AHEAD
 
   set +e
   (cd "${tdir}/local" && "${RELEASE_SCRIPT}") >"${tdir}/release.log" 2>&1
@@ -316,7 +316,92 @@ test_no_guard_when_retry_disabled() {
     exit 1
   fi
 
-  echo "PASS: test_no_guard_when_retry_disabled"
+  if [ -e "${tdir}/local/remote.txt" ] || [ -e "${tdir}/attempt2-config.cjs" ]; then
+    echo "FAIL: Expected the release to stay on the checked-out commit" >&2
+    exit 1
+  fi
+
+  echo "PASS: test_no_sync_by_default"
+}
+
+# Serves the repositories below $1 to the token "secret" only and writes its port to $2.
+serve_with_login() {
+  exec node -e '
+    const [root, portFile] = process.argv.slice(1);
+    const login = "Basic " + Buffer.from("x-access-token:secret").toString("base64");
+    const server = require("http").createServer((req, res) => {
+      if (req.headers.authorization !== login) {
+        return res.writeHead(401, { "WWW-Authenticate": "Basic" }).end();
+      }
+      const [path, query = ""] = req.url.split("?");
+      const git = require("child_process").spawn("git", ["http-backend"], {
+        env: {
+          ...process.env, GIT_PROJECT_ROOT: root, GIT_HTTP_EXPORT_ALL: "1", PATH_INFO: path, QUERY_STRING: query,
+          REQUEST_METHOD: req.method, CONTENT_TYPE: req.headers["content-type"] ?? "",
+          HTTP_CONTENT_ENCODING: req.headers["content-encoding"] ?? "", GIT_PROTOCOL: req.headers["git-protocol"] ?? "",
+        },
+      });
+      req.pipe(git.stdin);
+      const chunks = [];
+      git.stdout.on("data", (chunk) => chunks.push(chunk)).on("end", () => {
+        const reply = Buffer.concat(chunks);
+        const end = reply.indexOf("\r\n\r\n");
+        for (const line of reply.subarray(0, end).toString().split("\r\n")) {
+          const [name, value] = line.split(": ");
+          if (name === "Status") res.statusCode = parseInt(value, 10);
+          else res.setHeader(name, value);
+        }
+        res.end(reply.subarray(end + 4));
+      });
+    });
+    server.listen(0, "127.0.0.1", () => require("fs").writeFileSync(portFile, String(server.address().port)));
+  ' "$1" "$2"
+}
+
+test_sync_logs_in_with_the_token() {
+  local tdir="${TEMP_ROOT}/test-login"
+  setup_repo "${tdir}"
+  prepare_release_behind_remote "${tdir}"
+  git -C "${tdir}/remote" config uploadpack.allowFilter true
+  git -C "${tdir}/remote" config uploadpack.allowAnySHA1InWant true
+
+  serve_with_login "${tdir}" "${tdir}/port" &
+  local server=$!
+  # shellcheck disable=SC2064
+  trap "kill ${server}" EXIT
+  for _ in {1..50}; do [ -s "${tdir}/port" ] || sleep 0.1; done
+
+  GITHUB_SERVER_URL="http://127.0.0.1:$(cat "${tdir}/port")"
+  export GITHUB_SERVER_URL GITHUB_TOKEN="secret"
+  git -C "${tdir}/local" remote set-url origin "${GITHUB_SERVER_URL}/remote"
+  # In a partial, sparse clone most git commands read missing files from the remote.
+  git -C "${tdir}/local" config remote.origin.promisor true
+  git -C "${tdir}/local" config remote.origin.partialclonefilter blob:none
+  git -C "${tdir}/local" sparse-checkout set --no-cone '/*' '!/.gitignore'
+  cat << EOF > "${tdir}/attempt1-hook.sh"
+#!/usr/bin/env bash
+echo "later" > "${tdir}/other/later.txt"
+echo "*.log" > "${tdir}/other/.gitignore"
+git -C "${tdir}/other" add later.txt .gitignore
+git -C "${tdir}/other" commit -m "feat: later commit" >/dev/null 2>&1
+git -C "${tdir}/other" push origin main >/dev/null 2>&1
+git -c "url.${tdir}/.insteadOf=${GITHUB_SERVER_URL}/" fetch origin
+EOF
+  chmod +x "${tdir}/attempt1-hook.sh"
+  git -C "${tdir}/local" config credential.helper '!printf "username=stale\npassword=stale\n" #'
+
+  set +e
+  (cd "${tdir}/local" && "${RELEASE_SCRIPT}") >"${tdir}/release.log" 2>&1 </dev/null
+  local res=$?
+  set -e
+
+  if [ "${res}" -ne 0 ] || [ ! -e "${tdir}/local/later.txt" ] \
+    || git -C "${tdir}/local" rev-parse --verify -q "v1.1.0" >/dev/null; then
+    echo "FAIL: Expected every access to the remote to log in with GITHUB_TOKEN, got exit ${res}" >&2
+    exit 1
+  fi
+
+  echo "PASS: test_sync_logs_in_with_the_token"
 }
 
 test_retry_keeps_ignored_config() {
@@ -456,7 +541,8 @@ echo '{"local-edit":true}' > "${LOCAL_EDIT}"
 (test_retry_aborts_on_modified_tracked_config .releaserc.cjs "${SCRIPT_DIR}/../.releaserc.cjs")
 (test_retry_keeps_ignored_config)
 (test_retry_ignores_nested_config_paths)
-(test_no_guard_when_retry_disabled)
+(test_no_sync_by_default)
+(test_sync_logs_in_with_the_token)
 (test_retry_from_subdirectory)
 
 echo "All action-semantic-release tests passed successfully!"

@@ -65,9 +65,9 @@ inputs:
     default: "true"
 
   retry-on-remote-ahead:
-    description: "Retry release execution if local branch is behind remote (up to 2 retries, single-package releases); fails instead of retrying if any root .releaserc* or release.config.* file (except the action's own default copy) has uncommitted, non-ignored changes"
+    description: "Fast-forward to the remote branch and release its tip, commits this run did not check out included (up to 2 retries, single-package releases). A retry fails if any root .releaserc* or release.config.* file (except the action's own default copy) has uncommitted, non-ignored changes. When off, nothing is released once the branch has moved on"
     required: false
-    default: "true"
+    default: "false"
 
 outputs:
   release_tag:
@@ -88,14 +88,16 @@ runs:
   steps:
     - name: Checkout code
       if: inputs.checkout-repository == 'true'
-      uses: actions/checkout@v7
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         token: ${{ inputs.push-token || inputs.github-token }}
         ref: ${{ inputs.ref }}
         fetch-depth: 0
+        # Later steps of the calling job may push with it.
+        persist-credentials: true
 
     - name: Setup Node.js
-      uses: actions/setup-node@v6
+      uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
       with:
         node-version: ${{ inputs.node-version }}
 
@@ -136,7 +138,7 @@ runs:
       if: github.ref_type != 'tag'
       shell: bash
       run: |
-        echo "new_release_published=${{ env.new_release_published }}" >> "$GITHUB_OUTPUT"
-        echo "new_release_version=${{ env.new_release_version }}" >> "$GITHUB_OUTPUT"
-        echo "release_type=${{ env.release_type }}" >> "$GITHUB_OUTPUT"
-        echo "release_tag=v${{ env.new_release_version }}" >> "$GITHUB_OUTPUT"
+        echo "new_release_published=${new_release_published:-}" >> "$GITHUB_OUTPUT"
+        echo "new_release_version=${new_release_version:-}" >> "$GITHUB_OUTPUT"
+        echo "release_type=${release_type:-}" >> "$GITHUB_OUTPUT"
+        echo "release_tag=v${new_release_version:-}" >> "$GITHUB_OUTPUT"
