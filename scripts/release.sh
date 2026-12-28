@@ -171,6 +171,15 @@ if [ "${INPUT_ENABLE_MONOREPO}" = "true" ]; then
 else
   export_npm_package_env
 
+  # The checkout may keep no credentials, and in a partial clone even git status reads from origin.
+  git() {
+    local helper="credential.${GITHUB_SERVER_URL:-https://github.com}.helper"
+    # shellcheck disable=SC2016
+    command git -c "${helper}=" \
+      -c "${helper}"='!f() { [ "$1" != get ] || printf "username=x-access-token\npassword=%s\n" "${GITHUB_TOKEN}"; }; f' \
+      "$@"
+  }
+
   MAX_ATTEMPTS=1
   if [ "${INPUT_RETRY_ON_REMOTE_AHEAD:-false}" = "true" ]; then
     MAX_ATTEMPTS=3
