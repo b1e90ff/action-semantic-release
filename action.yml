@@ -65,9 +65,9 @@ inputs:
     default: "true"
 
   retry-on-remote-ahead:
-    description: "Retry release execution if local branch is behind remote (up to 2 retries, single-package releases); fails instead of retrying if any root .releaserc* or release.config.* file (except the action's own default copy) has uncommitted, non-ignored changes"
+    description: "Fast-forward to the remote branch and release its tip, commits this run did not check out included (up to 2 retries, single-package releases). A retry fails if any root .releaserc* or release.config.* file (except the action's own default copy) has uncommitted, non-ignored changes. When off, nothing is released once the branch has moved on"
     required: false
-    default: "true"
+    default: "false"
 
 outputs:
   release_tag:

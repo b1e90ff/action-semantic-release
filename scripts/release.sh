@@ -172,7 +172,7 @@ else
   export_npm_package_env
 
   MAX_ATTEMPTS=1
-  if [ "${INPUT_RETRY_ON_REMOTE_AHEAD:-true}" = "true" ]; then
+  if [ "${INPUT_RETRY_ON_REMOTE_AHEAD:-false}" = "true" ]; then
     MAX_ATTEMPTS=3
   fi
 
@@ -204,11 +204,7 @@ else
     fi
   }
 
-  while [ "${ATTEMPT}" -le "${MAX_ATTEMPTS}" ]; do
-    if [ "${ATTEMPT}" -gt 1 ]; then
-      echo "::notice::Retrying semantic-release (attempt ${ATTEMPT} of ${MAX_ATTEMPTS})..."
-    fi
-
+  sync_with_remote() {
     git fetch origin -- "${TARGET_BRANCH}"
 
     if git rev-parse --verify "origin/${TARGET_BRANCH}" >/dev/null 2>&1; then
@@ -221,6 +217,16 @@ else
           exit 1
         fi
       fi
+    fi
+  }
+
+  while [ "${ATTEMPT}" -le "${MAX_ATTEMPTS}" ]; do
+    if [ "${ATTEMPT}" -gt 1 ]; then
+      echo "::notice::Retrying semantic-release (attempt ${ATTEMPT} of ${MAX_ATTEMPTS})..."
+    fi
+
+    if [ "${MAX_ATTEMPTS}" -gt 1 ]; then
+      sync_with_remote
     fi
 
     if [ "${ATTEMPT}" -gt 1 ]; then

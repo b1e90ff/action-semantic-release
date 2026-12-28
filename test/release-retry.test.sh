@@ -297,14 +297,14 @@ test_retry_ignores_nested_config_paths() {
   echo "PASS: test_retry_ignores_nested_config_paths"
 }
 
-# Without a retry nothing is reset, so an uncommitted config must not fail the run.
-test_no_guard_when_retry_disabled() {
+# By default only the checked-out commit is released, so an uncommitted config is no obstacle.
+test_no_sync_by_default() {
   local tdir="${TEMP_ROOT}/test-no-guard"
   setup_repo "${tdir}"
 
   echo "{}" > "${tdir}/local/.releaserc.json"
   prepare_release_behind_remote "${tdir}"
-  export INPUT_RETRY_ON_REMOTE_AHEAD="false"
+  unset INPUT_RETRY_ON_REMOTE_AHEAD
 
   set +e
   (cd "${tdir}/local" && "${RELEASE_SCRIPT}") >"${tdir}/release.log" 2>&1
@@ -316,7 +316,12 @@ test_no_guard_when_retry_disabled() {
     exit 1
   fi
 
-  echo "PASS: test_no_guard_when_retry_disabled"
+  if [ -e "${tdir}/local/remote.txt" ] || [ -e "${tdir}/attempt2-config.cjs" ]; then
+    echo "FAIL: Expected the release to stay on the checked-out commit" >&2
+    exit 1
+  fi
+
+  echo "PASS: test_no_sync_by_default"
 }
 
 test_retry_keeps_ignored_config() {
@@ -456,7 +461,7 @@ echo '{"local-edit":true}' > "${LOCAL_EDIT}"
 (test_retry_aborts_on_modified_tracked_config .releaserc.cjs "${SCRIPT_DIR}/../.releaserc.cjs")
 (test_retry_keeps_ignored_config)
 (test_retry_ignores_nested_config_paths)
-(test_no_guard_when_retry_disabled)
+(test_no_sync_by_default)
 (test_retry_from_subdirectory)
 
 echo "All action-semantic-release tests passed successfully!"
